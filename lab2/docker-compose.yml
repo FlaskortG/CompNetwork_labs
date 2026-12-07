@@ -1,0 +1,81 @@
+name: lab1-nextcloud
+
+services:
+  nextcloud:
+    image: nextcloud:29.0.6
+    ports:
+      - "127.0.0.1:8080:80"
+    volumes:
+      - nc-html:/var/www/html
+      - nc-data:/var/www/html/data
+
+  loki:
+    image: grafana/loki:2.9.0
+    command: -config.file=/etc/loki/local-config.yaml
+    ports:
+      - "127.0.0.1:3100:3100"
+    volumes:
+      - loki-data:/loki
+
+  promtail:
+    image: grafana/promtail:2.9.0
+    command: -config.file=/etc/promtail/config.yml
+    depends_on:
+      - loki
+    volumes:
+      - nc-data:/opt/nc_data:ro
+      - ./promtail_config.yml:/etc/promtail/config.yml:ro
+      - promtail-state:/var/lib/promtail
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+
+  postgres-zabbix:
+    image: postgres:15
+    environment: &zabbix-db
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: zabbix
+      POSTGRES_DB: zabbix
+    volumes:
+      - zabbix-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "zabbix", "-d", "zabbix"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+      start_period: 10s
+
+  zabbix-server:
+    image: zabbix/zabbix-server-pgsql:ubuntu-6.4-latest
+    depends_on:
+      postgres-zabbix:
+        condition: service_healthy
+    environment:
+      <<: *zabbix-db
+      DB_SERVER_HOST: postgres-zabbix
+
+  zabbix-front:
+    image: zabbix/zabbix-web-nginx-pgsql:ubuntu-6.4-latest
+    ports:
+      - "127.0.0.1:8082:8080"
+    depends_on:
+      postgres-zabbix:
+        condition: service_healthy
+      zabbix-server:
+        condition: service_started
+    environment:
+      <<: *zabbix-db
+      DB_SERVER_HOST: postgres-zabbix
+      ZBX_SERVER_HOST: zabbix-server
+
+volumes:
+  nc-html:
+  nc-data:
+  loki-data:
+  promtail-state:
+  grafana-data:
+  zabbix-db:
